@@ -54,7 +54,7 @@ void for_each_index(std::size_t count, std::size_t threads, Fn&& fn) {
             fn(i);
         }
     };
-    const std::size_t helpers = std::min(count, std::max<std::size_t>(threads, 1u));
+    const std::size_t helpers = (std::min)(count, (std::max)(threads, std::size_t{1}));
     std::vector<std::thread> pool;
     try {
         pool.reserve(helpers);
