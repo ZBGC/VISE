@@ -822,7 +822,9 @@ bool read_small_file(const std::filesystem::path& path, std::uint64_t size, std:
         return false;
     }
     in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
-    return in && static_cast<std::size_t>(in.gcount()) == out.size();
+    // More bytes than the listing said: the file is being written. Do not take the first part of it.
+    return in && static_cast<std::size_t>(in.gcount()) == out.size() &&
+           in.peek() == std::ifstream::traits_type::eof();
 }
 
 std::vector<FoundFile> find_dgtex(const std::filesystem::path& base_dir) {
@@ -1013,11 +1015,18 @@ void start(const std::filesystem::path& base_dir, const TargetImage& target) {
     struct OpenOnExit {
         ~OpenOnExit() { g_ready.open(); }
     } open_on_exit;
-    if (any_dgtex_header(paths)) {
+    const auto start_worker = [] {
         g_stop.store(false, std::memory_order_release);
         g_thread = std::thread(worker);
+    };
+    const bool started = any_dgtex_header(paths);
+    if (started) {
+        start_worker();
     }
     stage_dgtex(paths, reader);
+    if (!started && !g_pools.empty()) {
+        start_worker();  // The files could not be opened for the first look, but could be read now
+    }
 }
 
 void tick() {
