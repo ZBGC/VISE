@@ -5,9 +5,12 @@
 #include "planner.hpp"
 #include "pool_io.hpp"
 #include "residency.hpp"
+#include "start_gate.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +19,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -508,6 +512,38 @@ void test_dgtex_budget() {
     check(!fits_dgtex_budget(4096u, (std::numeric_limits<std::uint64_t>::max)()), "budget check does not wrap");
 }
 
+void test_for_each_index() {
+    for (const std::size_t threads : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{64}}) {
+        for (const std::size_t count : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{1000}}) {
+            std::vector<std::atomic<int>> seen(count);
+            for_each_index(count, threads, [&](std::size_t i) { seen[i].fetch_add(1); });
+            check(std::all_of(seen.begin(), seen.end(), [](const std::atomic<int>& n) { return n.load() == 1; }),
+                  "every index runs once");
+        }
+    }
+}
+
+void test_start_gate() {
+    using namespace std::chrono_literals;
+    StartGate gate;
+    check(!gate.is_open() && !gate.wait(5ms), "a closed gate gives up after the limit");
+    std::atomic<bool> files_read{false};
+    std::atomic<bool> passed_early{false};
+    std::thread game([&] {
+        if (!gate.wait(10s) || !files_read.load()) {
+            passed_early.store(true);
+        }
+    });
+    std::this_thread::sleep_for(20ms);
+    files_read.store(true);
+    gate.open();
+    game.join();
+    check(!passed_early.load(), "a held thread goes on only once the gate is open");
+    check(gate.is_open() && gate.wait(0ms), "an open gate does not hold");
+    gate.close();
+    check(!gate.is_open() && !gate.wait(0ms), "a gate can be closed again");
+}
+
 void test_pool_io_roundtrip() {
     namespace fs = std::filesystem;
     const StockPool stock = make_stock();
@@ -595,6 +631,8 @@ int main() {
     test_plan_pool_alignment_gap();
     test_plan_all_dedupe_and_grouping();
     test_dgtex_budget();
+    test_for_each_index();
+    test_start_gate();
     test_pool_io_roundtrip();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
